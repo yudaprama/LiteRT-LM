@@ -69,7 +69,7 @@ jobs:
           annotations="$(gh api "repos/$repo/actions/runs/$run_id/annotations" \
             --jq '[.[].message] | join("\n")' 2>/dev/null || true)"
           macos_no_steps="$(gh api "repos/$repo/actions/runs/$run_id/jobs?per_page=100" \
-            --jq '[.jobs[] | select(.name | contains("macos-arm64") and .conclusion == "failure" and (.steps | length) == 0)] | length')"
+            --jq '[.jobs[] | select((.name | contains("macos-arm64")) and .conclusion == "failure" and (.steps | length) == 0)] | length')"
           if ! printf '%s' "$annotations" | grep -qi 'not acquired by Runner' && [ "${macos_no_steps:-0}" -eq 0 ]; then
             echo "Failure is not a runner-acquisition error — no auto rerun."
             exit 0
