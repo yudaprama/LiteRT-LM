@@ -3,15 +3,18 @@ name: kawai-native-watchdog
 # The hosted macOS arm64 runner pool intermittently refuses to acquire a
 # runner ("The job was not acquired by Runner of type hosted even after
 # multiple attempts") with no code failure. This watchdog lives on the fork's
-# default branch (main) so `schedule` works; it re-queues ONLY the failed jobs
-# of the latest `kawai-native-release` run until all four platform assets are
-# published, capped at MAX_ATTEMPTS.
+# default branch (main) so `schedule` and `workflow_run` work; it re-queues
+# ONLY the failed jobs of the latest `kawai-native-release` run until all four
+# platform assets are published, capped at MAX_ATTEMPTS.
 #
 # Uses GITHUB_TOKEN (public repo); no PAT needed.
 
 on:
+  workflow_run:
+    workflows: [kawai-native-release]
+    types: [completed]
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '*/10 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -28,7 +31,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       KEEPER_BRANCH: fix/macos-sentencepiece-hdrs-check
-      MAX_ATTEMPTS: 8
+      MAX_ATTEMPTS: 12
     steps:
       - name: Requeue failed native-release jobs if no asset is published
         run: |
@@ -59,11 +62,15 @@ jobs:
             echo "Attempt cap ($MAX_ATTEMPTS) reached — stopping automatic requeues."
             exit 0
           fi
-          # Only requeue a runner-acquisition failure; a real build/code error
-          # needs a fix, not a blind retry.
+          # Runner-acquisition failures show up either as the explicit
+          # annotation or as a failed macOS job with zero executed steps
+          # (cancelled before a runner was ever assigned). A real build/code
+          # failure has steps and no such annotation — never retry it blindly.
           annotations="$(gh api "repos/$repo/actions/runs/$run_id/annotations" \
             --jq '[.[].message] | join("\n")' 2>/dev/null || true)"
-          if ! printf '%s' "$annotations" | grep -qi 'not acquired by Runner'; then
+          macos_no_steps="$(gh api "repos/$repo/actions/runs/$run_id/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name | contains("macos-arm64") and .conclusion == "failure" and (.steps | length) == 0)] | length')"
+          if ! printf '%s' "$annotations" | grep -qi 'not acquired by Runner' && [ "${macos_no_steps:-0}" -eq 0 ]; then
             echo "Failure is not a runner-acquisition error — no auto rerun."
             exit 0
           fi
